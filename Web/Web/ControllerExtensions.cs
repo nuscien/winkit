@@ -1,17 +1,14 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Metadata;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security;
-using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -420,9 +417,9 @@ public static class ControllerExtensions
     /// <returns>A JSON object instance; or null, if no body.</returns>
     /// <exception cref="JsonException">json does not represent a valid single JSON object.</exception>
     /// <exception cref="ArgumentException">options contains unsupported options.</exception>
-    public static Task<JsonObjectNode?>? ReadBodyAsJsonAsync(this HttpRequest? request, CancellationToken cancellationToken = default)
+    public static Task<JsonObjectNode?> ReadBodyAsJsonAsync(this HttpRequest? request, CancellationToken cancellationToken = default)
     {
-        if (request == null || request.Body == null) return null;
+        if (request == null || request.Body == null) return Task.FromResult<JsonObjectNode?>(null);
         return JsonObjectNode.ParseAsync(request.Body, default, cancellationToken);
     }
 
@@ -435,9 +432,9 @@ public static class ControllerExtensions
     /// <returns>A JSON object instance; or null, if no body.</returns>
     /// <exception cref="JsonException">json does not represent a valid single JSON object.</exception>
     /// <exception cref="ArgumentException">options contains unsupported options.</exception>
-    public static Task<JsonObjectNode?>? ReadBodyAsJsonAsync(this HttpRequest? request, JsonDocumentOptions options, CancellationToken cancellationToken = default)
+    public static Task<JsonObjectNode?> ReadBodyAsJsonAsync(this HttpRequest? request, JsonDocumentOptions options, CancellationToken cancellationToken = default)
     {
-        if (request == null || request.Body == null) return null;
+        if (request == null || request.Body == null) return Task.FromResult<JsonObjectNode?>(null);
         return JsonObjectNode.ParseAsync(request.Body, options, cancellationToken);
     }
 
@@ -449,9 +446,9 @@ public static class ControllerExtensions
     /// <returns>A JSON array instance; or null, if no body.</returns>
     /// <exception cref="JsonException">json does not represent a valid single JSON object.</exception>
     /// <exception cref="ArgumentException">options contains unsupported options.</exception>
-    public static Task<JsonArrayNode>? ReadBodyAsJsonArrayAsync(this HttpRequest? request, CancellationToken cancellationToken = default)
+    public static Task<JsonArrayNode?> ReadBodyAsJsonArrayAsync(this HttpRequest? request, CancellationToken cancellationToken = default)
     {
-        if (request == null || request.Body == null) return null;
+        if (request == null || request.Body == null) return Task.FromResult<JsonArrayNode?>(null);
         return JsonArrayNode.ParseAsync(request.Body, default, cancellationToken);
     }
 
@@ -464,9 +461,9 @@ public static class ControllerExtensions
     /// <returns>A JSON array instance; or null, if no body.</returns>
     /// <exception cref="JsonException">json does not represent a valid single JSON object.</exception>
     /// <exception cref="ArgumentException">options contains unsupported options.</exception>
-    public static Task<JsonArrayNode>? ReadBodyAsJsonArrayAsync(this HttpRequest? request, JsonDocumentOptions options, CancellationToken cancellationToken = default)
+    public static Task<JsonArrayNode?> ReadBodyAsJsonArrayAsync(this HttpRequest? request, JsonDocumentOptions options, CancellationToken cancellationToken = default)
     {
-        if (request == null || request.Body == null) return null;
+        if (request == null || request.Body == null) return Task.FromResult<JsonArrayNode?>(null);
         return JsonArrayNode.ParseAsync(request.Body, options, cancellationToken);
     }
 
@@ -590,6 +587,51 @@ public static class ControllerExtensions
         var auth = request.Headers.Authorization.FirstOrDefault();
         if (string.IsNullOrWhiteSpace(auth)) return null;
         return new JsonWebToken<T>.Parser(auth);
+    }
+
+    /// <summary>
+    /// Sets the tracking identifier to the message result.
+    /// </summary>
+    /// <param name="data">The message result to set tracking identifier.</param>
+    /// <param name="controller">The controller to read its request.</param>
+    /// <returns>The tracking identifier.</returns>
+    public static string? SetTrackingId(this MessageResult? data, ControllerBase? controller)
+        => SetTrackingId(data, controller?.Request);
+
+    /// <summary>
+    /// Sets the tracking identifier to the message result.
+    /// </summary>
+    /// <param name="data">The message result to set tracking identifier.</param>
+    /// <param name="request">The request to read.</param>
+    /// <returns>The tracking identifier.</returns>
+    public static string? SetTrackingId(this MessageResult? data, HttpRequest? request)
+    {
+        if (request is null) return null;
+        if (!request.Headers.TryGetValue("track", out var q)) return null;
+        var id = q.FirstOrDefault()?.Trim();
+        if (string.IsNullOrEmpty(id)) return null;
+        data?.TrackingId = id;
+        return id;
+    }
+
+    /// <summary>
+    /// Sets the tracking identifier to the message result.
+    /// </summary>
+    /// <param name="data">The message result to set tracking identifier.</param>
+    /// <param name="request">The request to read.</param>
+    /// <returns>The tracking identifier.</returns>
+    public static string? SetTrackingId(this MessageResult? data, JsonObjectNode? request)
+    {
+        if (request is null) return null;
+        var id = request.TryGetStringTrimmedValue("track", true)
+            ?? request.TryGetStringTrimmedValue("trackingId", true) 
+            ?? request.TryGetStringTrimmedValue("tracking_id", true)
+            ?? request.TryGetObjectValue("track")?.TryGetStringTrimmedValue("thread", true)
+            ?? request.TryGetObjectValue("track")?.TryGetObjectValue("context")?.TryGetStringTrimmedValue("id", true)
+            ?? request.TryGetObjectValue("track")?.TryGetStringTrimmedValue("id", true);
+        if (id is null) return null;
+        data?.TrackingId = id;
+        return id;
     }
 
     /// <summary>
@@ -893,6 +935,56 @@ public static class ControllerExtensions
     /// <returns>The action result.</returns>
     public static IActionResult ToActionResult(this IAsyncEnumerable<IJsonValueNode> data, Action<HttpResponse>? prepare = null)
         => ToActionResult(data, WriteToAsync, prepare);
+
+    /// <summary>
+    /// Convert to an action result.
+    /// </summary>
+    /// <param name="data">The data.</param>
+    /// <param name="statusCode">The HTTP status code.</param>
+    /// <returns>The action result.</returns>
+    public static IActionResult ToActionResult(this MessageResult data, int statusCode)
+        => new JsonResult(data)
+        {
+            StatusCode = statusCode,
+        };
+    
+    /// <summary>
+    /// Convert to an action result.
+    /// </summary>
+    /// <param name="data">The data.</param>
+    /// <param name="force200">true if force the HTTP status code to 200; otherwise, false.</param>
+    /// <returns>The action result.</returns>
+    public static IActionResult ToActionResult(this MessageResult data, bool force200 = false)
+    {
+        if (force200) return new JsonResult(data);
+        if (data is null) return new JsonResult(data)
+        {
+            StatusCode = 404,
+        };
+        var code = data.ErrorCode?.Trim()?.ToLowerInvariant();
+        if (string.IsNullOrEmpty(code)) return new JsonResult(data);
+        return new JsonResult(data)
+        {
+            StatusCode = code switch
+            {
+                "ok" => 200,
+                TokenPropertyKeys.ErrorCodes.Unauthorized => 401,
+                "payment_required" => 402,
+                "no_permission" or TokenPropertyKeys.ErrorCodes.Forbidden or TokenPropertyKeys.ErrorCodes.InvalidClient or TokenPropertyKeys.ErrorCodes.InvalidScope or TokenPropertyKeys.ErrorCodes.AccessDenied => 403,
+                "notfound" or TokenPropertyKeys.ErrorCodes.NotFound => 404,
+                TokenPropertyKeys.ErrorCodes.InvalidFormat or TokenPropertyKeys.ErrorCodes.InvalidContentType or TokenPropertyKeys.ErrorCodes.UnsupportedContentType or TokenPropertyKeys.ErrorCodes.UnsupportedResponseType => 415,
+                "busy" or TokenPropertyKeys.ErrorCodes.Timeout or TokenPropertyKeys.ErrorCodes.Aborted => 408,
+                "conflict" => 409,
+                "failed_dependency" or "dependency_error" => 424,
+                TokenPropertyKeys.ErrorCodes.TooManyRequests => 429,
+                "unsupported" or "not_implemented" => 501,
+                "bad_gateway" => 502,
+                TokenPropertyKeys.ErrorCodes.TemporarilyUnavailable or "service_unavailable" or "out_of_service" => 503,
+                "gateway_timeout" => 504,
+                _ => code.StartsWith("invalid_") || code.StartsWith("unsupported_") ? 400 : 500
+            },
+        };
+    }
 
     /// <summary>
     /// Convert to an action result.
